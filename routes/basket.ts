@@ -6,6 +6,7 @@
 import { type Request, type Response, type NextFunction } from 'express'
 import { ProductModel } from '../models/product'
 import { BasketModel } from '../models/basket'
+import { UserModel } from '../models/user'
 import * as challengeUtils from '../lib/challengeUtils'
 
 import * as utils from '../lib/utils'
@@ -17,11 +18,29 @@ export function retrieveBasket () {
     try {
       const id = req.params.id
       const basket = await BasketModel.findOne({ where: { id }, include: [{ model: ProductModel, paranoid: false, as: 'Products' }] })
+      const user = security.authenticatedUsers.from(req)
+
+      let userBid = user ? user.bid : undefined
+      if (user && !userBid && user.data && user.data.email) {
+        const userModel = await UserModel.findOne({ where: { email: user.data.email } })
+        if (userModel) {
+          const userBasket = await BasketModel.findOne({ where: { UserId: userModel.id } })
+          if (userBasket) {
+            userBid = userBasket.id
+          }
+        }
+      }
+
       /* jshint eqeqeq:false */
       challengeUtils.solveIf(challenges.basketAccessChallenge, () => {
-        const user = security.authenticatedUsers.from(req)
-        return user && id && id !== 'undefined' && id !== 'null' && id !== 'NaN' && user.bid && user?.bid != parseInt(id, 10) // eslint-disable-line eqeqeq
+        return user && id && id !== 'undefined' && id !== 'null' && id !== 'NaN' && userBid && userBid != parseInt(id, 10) // eslint-disable-line eqeqeq
       })
+
+      if (basket && (!user || !userBid || userBid != basket.id)) { // eslint-disable-line eqeqeq
+        res.status(401).send('Unauthorized')
+        return
+      }
+
       if (((basket?.Products) != null) && basket.Products.length > 0) {
         for (let i = 0; i < basket.Products.length; i++) {
           basket.Products[i].name = req.__(basket.Products[i].name)
